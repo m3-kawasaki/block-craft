@@ -1,0 +1,954 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ブロッククラフト - マインクラフト風ゲーム</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { width: 100%; height: 100%; overflow: hidden; background: #000; font-family: "Hiragino Kaku Gothic ProN", "Meiryo", sans-serif; }
+  canvas { display: block; }
+
+  #overlay {
+    position: fixed; inset: 0; z-index: 20;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    background: rgba(10, 14, 30, 0.72); color: #fff; text-align: center; cursor: pointer;
+  }
+  #overlay h1 { font-size: 42px; margin-bottom: 6px; text-shadow: 3px 3px 0 #2a5c1e; letter-spacing: 4px; }
+  #overlay .sub { color: #cde; margin-bottom: 24px; font-size: 14px; }
+  #overlay .controls {
+    background: rgba(0,0,0,0.45); border: 2px solid #667; border-radius: 10px;
+    padding: 18px 30px; font-size: 15px; line-height: 2; text-align: left; margin-bottom: 26px;
+  }
+  #overlay .controls b { color: #ffd76e; display: inline-block; min-width: 130px; }
+  #startMsg { font-size: 22px; font-weight: bold; color: #9f9; animation: blink 1.4s infinite; }
+  @keyframes blink { 50% { opacity: 0.35; } }
+  #overlay .note { margin-top: 16px; font-size: 12px; color: #aab; }
+
+  #hud { position: fixed; inset: 0; z-index: 10; pointer-events: none; display: none; }
+
+  #crosshair {
+    position: absolute; left: 50%; top: 50%; width: 22px; height: 22px;
+    transform: translate(-50%, -50%);
+  }
+  #crosshair::before, #crosshair::after {
+    content: ""; position: absolute; background: rgba(255,255,255,0.85);
+    mix-blend-mode: difference;
+  }
+  #crosshair::before { left: 50%; top: 0; width: 2px; height: 100%; transform: translateX(-50%); }
+  #crosshair::after { top: 50%; left: 0; height: 2px; width: 100%; transform: translateY(-50%); }
+
+  #info {
+    position: absolute; left: 12px; top: 12px; color: #fff; font-size: 13px; line-height: 1.7;
+    background: rgba(0,0,0,0.4); padding: 8px 14px; border-radius: 8px;
+    text-shadow: 1px 1px 1px #000;
+  }
+
+  #hotbar {
+    position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%);
+    display: flex; gap: 4px;
+  }
+  .slot {
+    width: 52px; height: 52px; background: rgba(0,0,0,0.5);
+    border: 3px solid #888; border-radius: 6px; position: relative;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .slot.sel { border-color: #fff; background: rgba(255,255,255,0.18); }
+  .slot canvas { width: 36px; height: 36px; image-rendering: pixelated; }
+  .slot .key {
+    position: absolute; top: 1px; left: 4px; font-size: 10px; color: #ddd; text-shadow: 1px 1px 0 #000;
+  }
+  .slot .name {
+    position: absolute; bottom: -1px; left: 0; right: 0; text-align: center;
+    font-size: 9px; color: #fff; text-shadow: 1px 1px 0 #000;
+  }
+</style>
+<script type="importmap">
+{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js" } }
+</script>
+</head>
+<body>
+
+<div id="overlay">
+  <h1>⛏ ブロッククラフト</h1>
+  <div class="sub">～ マインクラフト風 ボクセルワールド ～</div>
+  <div class="controls">
+    <div><b>移動</b> W / A / S / D キー</div>
+    <div><b>視点</b> マウス移動</div>
+    <div><b>ジャンプ / 泳ぐ</b> スペースキー</div>
+    <div><b>ダッシュ</b> Ctrl を押しながら移動</div>
+    <div><b>ブロックを壊す</b> 左クリック</div>
+    <div><b>ブロックを置く</b> 右クリック</div>
+    <div><b>ブロック選択</b> 数字キー 1～8 / ホイール</div>
+    <div><b>ポーズ（マウス解放）</b> Esc キー</div>
+  </div>
+  <div id="startMsg">ワールド生成中...</div>
+  <div class="note">草原・森林・砂漠・雪原・山岳のバイオーム / 洞窟と鉱石 / 昼夜サイクル搭載<br>※パソコンでの操作（マウス＋キーボード）を推奨します</div>
+</div>
+
+<div id="hud">
+  <div id="crosshair"></div>
+  <div id="info"></div>
+  <div id="hotbar"></div>
+</div>
+
+<script type="module">
+import * as THREE from 'three';
+
+/* ============================================================
+   基本定数
+============================================================ */
+const CS = 16;            // チャンクの一辺
+const H  = 80;            // ワールドの高さ
+const SEA = 30;           // 海面の高さ
+const RENDER_R = 4;       // 描画チャンク半径
+const UNLOAD_R = 6;       // メッシュ破棄半径
+const DAY_LEN = 240;      // 1日の長さ（秒）
+const SEED = 20260719;
+
+const B = {
+  AIR:0, GRASS:1, DIRT:2, STONE:3, SAND:4, WATER:5, LOG:6, LEAVES:7,
+  SNOWGRASS:8, SNOW:9, COAL:10, IRON:11, GOLD:12, DIA:13, BEDROCK:14,
+  CACTUS:15, PLANKS:16
+};
+
+/* ============================================================
+   乱数・ノイズ
+============================================================ */
+function hash2(x, z, salt){
+  let h = Math.imul(x, 374761393) ^ Math.imul(z, 668265263) ^ Math.imul(salt, 1274126177) ^ SEED;
+  h = Math.imul(h ^ (h >>> 13), 1103515245);
+  h ^= h >>> 16;
+  return (h >>> 0) / 4294967296;
+}
+function hash3(x, y, z, salt){
+  let h = Math.imul(x, 374761393) ^ Math.imul(y, 2246822519) ^ Math.imul(z, 668265263) ^ Math.imul(salt, 1274126177) ^ SEED;
+  h = Math.imul(h ^ (h >>> 13), 1103515245);
+  h ^= h >>> 16;
+  return (h >>> 0) / 4294967296;
+}
+function noise2(x, z, salt){
+  const xi = Math.floor(x), zi = Math.floor(z);
+  const xf = x - xi, zf = z - zi;
+  const u = xf * xf * (3 - 2 * xf), v = zf * zf * (3 - 2 * zf);
+  const a = hash2(xi, zi, salt),     b = hash2(xi + 1, zi, salt);
+  const c = hash2(xi, zi + 1, salt), d = hash2(xi + 1, zi + 1, salt);
+  return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
+}
+function fbm2(x, z, salt, oct){
+  let sum = 0, amp = 1, freq = 1, norm = 0;
+  for (let i = 0; i < oct; i++){
+    sum += noise2(x * freq, z * freq, salt + i * 131) * amp;
+    norm += amp; amp *= 0.5; freq *= 2;
+  }
+  return sum / norm;
+}
+function noise3(x, y, z, salt){
+  const xi = Math.floor(x), yi = Math.floor(y), zi = Math.floor(z);
+  const xf = x - xi, yf = y - yi, zf = z - zi;
+  const u = xf * xf * (3 - 2 * xf), v = yf * yf * (3 - 2 * yf), w = zf * zf * (3 - 2 * zf);
+  const c000 = hash3(xi, yi, zi, salt),         c100 = hash3(xi + 1, yi, zi, salt);
+  const c010 = hash3(xi, yi + 1, zi, salt),     c110 = hash3(xi + 1, yi + 1, zi, salt);
+  const c001 = hash3(xi, yi, zi + 1, salt),     c101 = hash3(xi + 1, yi, zi + 1, salt);
+  const c011 = hash3(xi, yi + 1, zi + 1, salt), c111 = hash3(xi + 1, yi + 1, zi + 1, salt);
+  const x00 = c000 + (c100 - c000) * u, x10 = c010 + (c110 - c010) * u;
+  const x01 = c001 + (c101 - c001) * u, x11 = c011 + (c111 - c011) * u;
+  const y0 = x00 + (x10 - x00) * v, y1 = x01 + (x11 - x01) * v;
+  return y0 + (y1 - y0) * w;
+}
+function fbm3(x, y, z, salt){
+  return (noise3(x, y, z, salt) * 2 + noise3(x * 2, y * 2, z * 2, salt + 131)) / 3;
+}
+
+/* ============================================================
+   地形生成（高さ・バイオーム・洞窟・鉱石）
+============================================================ */
+function heightAt(x, z){
+  const base = fbm2(x * 0.012, z * 0.012, 1, 4);            // なだらかな起伏
+  const mount = fbm2(x * 0.004 + 100, z * 0.004 + 100, 2, 3); // 山岳マスク
+  let h = 24 + base * 20;
+  const mt = Math.max(0, mount - 0.5) * 2;
+  h += mt * mt * 48;
+  return Math.min(H - 6, Math.floor(h));
+}
+function biomeAt(x, z, h){
+  if (h > 56) return 'mountain';
+  const t = fbm2(x * 0.003 + 31, z * 0.003 - 47, 3, 3);   // 気温
+  const m = fbm2(x * 0.003 - 71, z * 0.003 + 89, 4, 3);   // 湿度
+  if (t < 0.40) return 'snow';
+  if (t > 0.60 && m < 0.47) return 'desert';
+  if (m > 0.55) return 'forest';
+  return 'plains';
+}
+const BIOME_NAME = { plains:'草原', forest:'森林', desert:'砂漠', snow:'雪原', mountain:'山岳' };
+
+function isCave(x, y, z, h){
+  if (y < 2 || y > h - 2) return false;
+  const n1 = fbm3(x * 0.06, y * 0.09, z * 0.06, 17);
+  if (Math.abs(n1 - 0.5) < 0.045){
+    const n2 = fbm3(x * 0.06, y * 0.09, z * 0.06, 91);
+    if (Math.abs(n2 - 0.5) < 0.045) return true;
+  }
+  if (y < 22){
+    const n3 = fbm3(x * 0.045, y * 0.05, z * 0.045, 55);
+    if (n3 > 0.75) return true;
+  }
+  return false;
+}
+function oreOrStone(x, y, z){
+  const r = hash3(x >> 1, y >> 1, z >> 1, 7); // 2x2x2 の鉱脈クラスタ
+  let ore = 0;
+  if      (r < 0.007 && y < 14)              ore = B.DIA;
+  else if (r >= 0.01 && r < 0.022 && y < 26) ore = B.GOLD;
+  else if (r >= 0.03 && r < 0.052 && y < 46) ore = B.IRON;
+  else if (r >= 0.07 && r < 0.10)            ore = B.COAL;
+  if (ore && hash3(x, y, z, 13) < 0.8) return ore;
+  return B.STONE;
+}
+
+const idx = (lx, y, lz) => lx + lz * CS + y * CS * CS;
+
+function genChunk(cx, cz){
+  const data = new Uint8Array(CS * CS * H);
+  const bx = cx * CS, bz = cz * CS;
+  for (let lx = 0; lx < CS; lx++){
+    for (let lz = 0; lz < CS; lz++){
+      const wx = bx + lx, wz = bz + lz;
+      const h = heightAt(wx, wz);
+      const bio = biomeAt(wx, wz, h);
+      const top = Math.max(h, SEA);
+      for (let y = 0; y <= top; y++){
+        let b = B.AIR;
+        if (y === 0) b = B.BEDROCK;
+        else if (y <= h - 4) b = oreOrStone(wx, y, wz);
+        else if (y < h) b = (bio === 'desert') ? B.SAND : B.DIRT;
+        else if (y === h){
+          if (h < SEA + 2) b = B.SAND;                       // 浜辺・海底
+          else if (bio === 'desert') b = B.SAND;
+          else if (bio === 'snow' || bio === 'mountain') b = B.SNOWGRASS;
+          else b = B.GRASS;
+        }
+        else b = (y <= SEA) ? B.WATER : B.AIR;
+        if (b !== B.AIR && b !== B.WATER && b !== B.BEDROCK && isCave(wx, y, wz, h)) b = B.AIR;
+        data[idx(lx, y, lz)] = b;
+      }
+    }
+  }
+  // 装飾（木・サボテン）：チャンク境界をまたぐ分もマージン付きで判定
+  const setB = (wx, y, wz, b, onlyAir) => {
+    const lx = wx - bx, lz = wz - bz;
+    if (lx < 0 || lx >= CS || lz < 0 || lz >= CS || y < 1 || y >= H) return;
+    const i = idx(lx, y, lz);
+    if (onlyAir && data[i] !== B.AIR) return;
+    data[i] = b;
+  };
+  for (let wx = bx - 2; wx < bx + CS + 2; wx++){
+    for (let wz = bz - 2; wz < bz + CS + 2; wz++){
+      const r = hash2(wx, wz, 999);
+      const h = heightAt(wx, wz);
+      if (h <= SEA + 1 || h > 62) continue;
+      const bio = biomeAt(wx, wz, h);
+      if (bio === 'desert'){
+        if (r < 0.005){
+          const ch = 2 + Math.floor(hash2(wx, wz, 321) * 2);
+          for (let i = 1; i <= ch; i++) setB(wx, h + i, wz, B.CACTUS, true);
+        }
+        continue;
+      }
+      const dens = bio === 'forest' ? 0.022 : bio === 'plains' ? 0.004 : bio === 'snow' ? 0.008 : 0;
+      if (r < dens){
+        const r2 = hash2(wx, wz, 555);
+        const th = 4 + Math.floor(r2 * 3);   // 幹の高さ 4〜6
+        for (let i = 1; i <= th; i++) setB(wx, h + i, wz, B.LOG, false);
+        for (let dy = th - 2; dy <= th + 1; dy++){
+          const rad = dy >= th ? 1 : 2;
+          for (let dx = -rad; dx <= rad; dx++){
+            for (let dz = -rad; dz <= rad; dz++){
+              if (dx === 0 && dz === 0 && dy <= th) continue;
+              if (Math.abs(dx) === rad && Math.abs(dz) === rad && hash3(wx + dx, h + dy, wz + dz, 77) < 0.5) continue;
+              setB(wx + dx, h + dy, wz + dz, B.LEAVES, true);
+            }
+          }
+        }
+      }
+    }
+  }
+  return data;
+}
+
+/* ============================================================
+   テクスチャアトラス（すべてコードで描画）
+============================================================ */
+function mulberry32(a){
+  return function(){
+    a |= 0; a = a + 0x6D2B79F5 | 0;
+    let t = Math.imul(a ^ a >>> 15, 1 | a);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  };
+}
+const atlas = document.createElement('canvas');
+atlas.width = 512; atlas.height = 256; // 8x4 タイル、各64px
+{
+  const ctx = atlas.getContext('2d');
+  const rnd = mulberry32(4242);
+  const P = (x, y, c) => { ctx.fillStyle = c; ctx.fillRect(x * 4, y * 4, 4, 4); };
+  const speckle = (base, specks, count = 42) => {
+    ctx.fillStyle = base; ctx.fillRect(0, 0, 64, 64);
+    for (let i = 0; i < count; i++)
+      P(Math.floor(rnd() * 16), Math.floor(rnd() * 16), specks[Math.floor(rnd() * specks.length)]);
+  };
+  const ore = (colors) => {
+    speckle('#8a8a8a', ['#7d7d7d','#949494','#818181']);
+    for (let i = 0; i < 5; i++){
+      const x = 1 + Math.floor(rnd() * 13), y = 1 + Math.floor(rnd() * 13);
+      P(x, y, colors[0]); P(x + 1, y, colors[1]); P(x, y + 1, colors[1]);
+    }
+  };
+  const tile = (n, fn) => {
+    ctx.save(); ctx.translate((n % 8) * 64, Math.floor(n / 8) * 64);
+    ctx.beginPath(); ctx.rect(0, 0, 64, 64); ctx.clip();
+    fn(); ctx.restore();
+  };
+  tile(0, () => speckle('#5cab3c', ['#4f9a33','#67b847','#579f38','#71c14e']));               // 草・上面
+  tile(1, () => { speckle('#8a5f3c', ['#7a5233','#93684a','#815838']);                        // 草・側面
+    for (let x = 0; x < 16; x++){ const d = 2 + Math.floor(rnd() * 2);
+      for (let y = 0; y < d; y++) P(x, y, rnd() < 0.5 ? '#5cab3c' : '#4f9a33'); } });
+  tile(2, () => speckle('#8a5f3c', ['#7a5233','#93684a','#815838','#6f4a2e']));               // 土
+  tile(3, () => speckle('#8a8a8a', ['#7d7d7d','#949494','#818181','#9c9c9c']));               // 石
+  tile(4, () => speckle('#d9c98a', ['#cfbe7d','#e2d398','#d4c483']));                         // 砂
+  tile(5, () => speckle('#3b6fd4', ['#4479df','#3565c4','#4d82e8'], 30));                     // 水
+  tile(6, () => { speckle('#6e5230', ['#5f4628','#7a5c37']);                                  // 原木・側面
+    for (let x = 1; x < 16; x += 4) for (let y = 0; y < 16; y++) if (rnd() < 0.85) P(x, y, '#523c20'); });
+  tile(7, () => { speckle('#6e5230', ['#5f4628']);                                            // 原木・切り口
+    ctx.fillStyle = '#b89a68'; ctx.fillRect(8, 8, 48, 48);
+    ctx.fillStyle = '#8f7444'; ctx.fillRect(16, 16, 32, 32);
+    ctx.fillStyle = '#b89a68'; ctx.fillRect(24, 24, 16, 16); });
+  tile(8, () => speckle('#3e8f2e', ['#347d26','#48a338','#2c6e1f','#256018'], 70));           // 葉
+  tile(9, () => speckle('#f2f6fa', ['#e6edf4','#dbe5ee','#eef3f8'], 30));                     // 雪
+  tile(10, () => { speckle('#8a5f3c', ['#7a5233','#93684a']);                                 // 雪付き草・側面
+    for (let x = 0; x < 16; x++){ const d = 2 + Math.floor(rnd() * 2);
+      for (let y = 0; y < d; y++) P(x, y, rnd() < 0.5 ? '#f2f6fa' : '#e6edf4'); } });
+  tile(11, () => ore(['#2b2b2b','#3d3d3d']));                                                 // 石炭鉱石
+  tile(12, () => ore(['#c8926a','#dba87e']));                                                 // 鉄鉱石
+  tile(13, () => ore(['#f5cf3e','#ffe06a']));                                                 // 金鉱石
+  tile(14, () => ore(['#4ee6e0','#8ff5f0']));                                                 // ダイヤ鉱石
+  tile(15, () => speckle('#3a3a3a', ['#242424','#4a4a4a','#565656','#2e2e2e'], 90));          // 岩盤
+  tile(16, () => { speckle('#3e7d2f', ['#356e28','#478c37']);                                 // サボテン・側面
+    for (const x of [3, 8, 13]) for (let y = 0; y < 16; y++) P(x, y, '#2c5c20');
+    for (let i = 0; i < 6; i++) P(Math.floor(rnd() * 16), Math.floor(rnd() * 16), '#dfe8c8'); });
+  tile(17, () => { speckle('#3e7d2f', ['#356e28']); ctx.fillStyle = '#5ba348'; ctx.fillRect(12, 12, 40, 40); }); // サボテン・上面
+  tile(18, () => { speckle('#b08b53', ['#a37f4a','#ba955c','#aa8650']);                       // 板材
+    for (const y of [3, 7, 11, 15]) for (let x = 0; x < 16; x++) P(x, y, '#8a6a3c');
+    for (const [x, y0] of [[4,0],[11,4],[7,8],[13,12]]) for (let y = y0; y < y0 + 3 && y < 16; y++) P(x, y, '#8a6a3c'); });
+}
+
+// ブロックID → [上面, 下面, 側面] タイル番号
+const FACE_TILE = {
+  [B.GRASS]:     [0, 2, 1],
+  [B.DIRT]:      [2, 2, 2],
+  [B.STONE]:     [3, 3, 3],
+  [B.SAND]:      [4, 4, 4],
+  [B.WATER]:     [5, 5, 5],
+  [B.LOG]:       [7, 7, 6],
+  [B.LEAVES]:    [8, 8, 8],
+  [B.SNOWGRASS]: [9, 2, 10],
+  [B.SNOW]:      [9, 9, 9],
+  [B.COAL]:      [11, 11, 11],
+  [B.IRON]:      [12, 12, 12],
+  [B.GOLD]:      [13, 13, 13],
+  [B.DIA]:       [14, 14, 14],
+  [B.BEDROCK]:   [15, 15, 15],
+  [B.CACTUS]:    [17, 17, 16],
+  [B.PLANKS]:    [18, 18, 18],
+};
+
+/* ============================================================
+   Three.js セットアップ
+============================================================ */
+const renderer = new THREE.WebGLRenderer({ antialias: false });
+renderer.setSize(innerWidth, innerHeight);
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x87ceeb);
+scene.fog = new THREE.Fog(0x87ceeb, RENDER_R * 16 * 0.5, RENDER_R * 16 - 6);
+
+const camera = new THREE.PerspectiveCamera(75, innerWidth / innerHeight, 0.1, 900);
+camera.rotation.order = 'YXZ';
+
+const tex = new THREE.CanvasTexture(atlas);
+tex.magFilter = THREE.NearestFilter;
+tex.minFilter = THREE.NearestFilter;
+tex.generateMipmaps = false;
+tex.colorSpace = THREE.SRGBColorSpace;
+
+const matOpaque = new THREE.MeshLambertMaterial({ map: tex, vertexColors: true });
+const matWater  = new THREE.MeshLambertMaterial({ map: tex, vertexColors: true, transparent: true, opacity: 0.65, depthWrite: false });
+
+const hemi = new THREE.HemisphereLight(0xcfe5ff, 0x8a7a5a, 0.9);
+scene.add(hemi);
+const sunLight = new THREE.DirectionalLight(0xfff2cc, 1.0);
+scene.add(sunLight);
+scene.add(sunLight.target);
+
+// 太陽・月・星
+const sunMesh = new THREE.Mesh(new THREE.CircleGeometry(26, 24), new THREE.MeshBasicMaterial({ color: 0xffe27a, fog: false }));
+const moonMesh = new THREE.Mesh(new THREE.CircleGeometry(17, 24), new THREE.MeshBasicMaterial({ color: 0xe8eeff, fog: false }));
+scene.add(sunMesh, moonMesh);
+const starGeo = new THREE.BufferGeometry();
+{
+  const n = 700, pos = new Float32Array(n * 3);
+  const srnd = mulberry32(777);
+  for (let i = 0; i < n; i++){
+    const t = srnd() * Math.PI * 2, p = Math.acos(srnd() * 2 - 1);
+    pos[i*3]   = 460 * Math.sin(p) * Math.cos(t);
+    pos[i*3+1] = 460 * Math.abs(Math.cos(p));
+    pos[i*3+2] = 460 * Math.sin(p) * Math.sin(t);
+  }
+  starGeo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+}
+const starMat = new THREE.PointsMaterial({ color: 0xffffff, size: 1.7, sizeAttenuation: false, transparent: true, opacity: 0, fog: false });
+const stars = new THREE.Points(starGeo, starMat);
+scene.add(stars);
+
+// 選択ブロックのハイライト枠
+const hlBox = new THREE.LineSegments(
+  new THREE.EdgesGeometry(new THREE.BoxGeometry(1.004, 1.004, 1.004)),
+  new THREE.LineBasicMaterial({ color: 0x111111, transparent: true, opacity: 0.8 })
+);
+hlBox.visible = false;
+scene.add(hlBox);
+
+/* ============================================================
+   チャンク管理・メッシュ生成
+============================================================ */
+const chunks = new Map(); // "cx,cz" -> { data, mesh, waterMesh }
+const key = (cx, cz) => cx + ',' + cz;
+
+function getBlock(x, y, z){
+  if (y < 0) return B.BEDROCK;
+  if (y >= H) return B.AIR;
+  const cx = Math.floor(x / CS), cz = Math.floor(z / CS);
+  const c = chunks.get(key(cx, cz));
+  if (!c) return B.STONE; // 未生成チャンクは不透明扱い（境界面を抑制）
+  return c.data[idx(x - cx * CS, y, z - cz * CS)];
+}
+const isSolid = (b) => b !== B.AIR && b !== B.WATER;
+
+const dirty = new Set();
+function markDirty(cx, cz){ if (chunks.has(key(cx, cz))) dirty.add(key(cx, cz)); }
+
+function setBlock(x, y, z, b){
+  if (y < 1 || y >= H) return;
+  const cx = Math.floor(x / CS), cz = Math.floor(z / CS);
+  const c = chunks.get(key(cx, cz));
+  if (!c) return;
+  const lx = x - cx * CS, lz = z - cz * CS;
+  c.data[idx(lx, y, lz)] = b;
+  markDirty(cx, cz);
+  if (lx === 0) markDirty(cx - 1, cz);
+  if (lx === CS - 1) markDirty(cx + 1, cz);
+  if (lz === 0) markDirty(cx, cz - 1);
+  if (lz === CS - 1) markDirty(cx, cz + 1);
+}
+
+// 6面の定義（three.js ボクセル手法・外向きCCW）
+const FACES = [
+  { dir: [-1, 0, 0], shade: 0.80, uvIdx: 2, corners: [ [0,1,0,0,1],[0,0,0,0,0],[0,1,1,1,1],[0,0,1,1,0] ] },
+  { dir: [ 1, 0, 0], shade: 0.80, uvIdx: 2, corners: [ [1,1,1,0,1],[1,0,1,0,0],[1,1,0,1,1],[1,0,0,1,0] ] },
+  { dir: [ 0,-1, 0], shade: 0.55, uvIdx: 1, corners: [ [1,0,1,1,0],[0,0,1,0,0],[1,0,0,1,1],[0,0,0,0,1] ] },
+  { dir: [ 0, 1, 0], shade: 1.00, uvIdx: 0, corners: [ [0,1,1,1,1],[1,1,1,0,1],[0,1,0,1,0],[1,1,0,0,0] ] },
+  { dir: [ 0, 0,-1], shade: 0.70, uvIdx: 2, corners: [ [1,0,0,0,0],[0,0,0,1,0],[1,1,0,0,1],[0,1,0,1,1] ] },
+  { dir: [ 0, 0, 1], shade: 0.70, uvIdx: 2, corners: [ [0,0,1,0,0],[1,0,1,1,0],[0,1,1,0,1],[1,1,1,1,1] ] },
+];
+const EPS = 0.001;
+function tileUV(t, u, v){
+  const col = t % 8, row = Math.floor(t / 8);
+  return [ (col + EPS + u * (1 - 2 * EPS)) / 8, 1 - (row + 1 - EPS - v * (1 - 2 * EPS)) / 4 ];
+}
+
+function buildChunkMesh(cx, cz){
+  const c = chunks.get(key(cx, cz));
+  if (!c) return;
+  const bx = cx * CS, bz = cz * CS;
+  const opq = { pos: [], nrm: [], uv: [], col: [], ind: [] };
+  const wat = { pos: [], nrm: [], uv: [], col: [], ind: [] };
+
+  for (let y = 0; y < H; y++){
+    for (let lz = 0; lz < CS; lz++){
+      for (let lx = 0; lx < CS; lx++){
+        const b = c.data[idx(lx, y, lz)];
+        if (b === B.AIR) continue;
+        const wx = bx + lx, wz = bz + lz;
+        const isWater = b === B.WATER;
+        const tgt = isWater ? wat : opq;
+        const tiles = FACE_TILE[b];
+        for (const f of FACES){
+          const nb = getBlock(wx + f.dir[0], y + f.dir[1], wz + f.dir[2]);
+          let show;
+          if (isWater) show = nb === B.AIR;
+          else show = nb === B.AIR || nb === B.WATER;
+          if (!show) continue;
+          const t = tiles[f.uvIdx];
+          const base = tgt.pos.length / 3;
+          for (const [px, py, pz, u, v] of f.corners){
+            tgt.pos.push(wx + px, y + py, wz + pz);
+            tgt.nrm.push(f.dir[0], f.dir[1], f.dir[2]);
+            const [tu, tv] = tileUV(t, u, v);
+            tgt.uv.push(tu, tv);
+            tgt.col.push(f.shade, f.shade, f.shade);
+          }
+          tgt.ind.push(base, base + 1, base + 2, base + 2, base + 1, base + 3);
+        }
+      }
+    }
+  }
+
+  const makeMesh = (g, mat) => {
+    if (g.ind.length === 0) return null;
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(g.pos, 3));
+    geo.setAttribute('normal', new THREE.Float32BufferAttribute(g.nrm, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(g.uv, 2));
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(g.col, 3));
+    geo.setIndex(g.ind);
+    return new THREE.Mesh(geo, mat);
+  };
+  if (c.mesh){ scene.remove(c.mesh); c.mesh.geometry.dispose(); c.mesh = null; }
+  if (c.waterMesh){ scene.remove(c.waterMesh); c.waterMesh.geometry.dispose(); c.waterMesh = null; }
+  c.mesh = makeMesh(opq, matOpaque);
+  c.waterMesh = makeMesh(wat, matWater);
+  if (c.mesh) scene.add(c.mesh);
+  if (c.waterMesh) scene.add(c.waterMesh);
+}
+
+function disposeChunkMesh(c){
+  if (c.mesh){ scene.remove(c.mesh); c.mesh.geometry.dispose(); c.mesh = null; }
+  if (c.waterMesh){ scene.remove(c.waterMesh); c.waterMesh.geometry.dispose(); c.waterMesh = null; }
+}
+
+const genQueue = [];
+let lastPCX = null, lastPCZ = null;
+function ensureChunks(){
+  const pcx = Math.floor(player.x / CS), pcz = Math.floor(player.z / CS);
+  if (pcx === lastPCX && pcz === lastPCZ) return;
+  lastPCX = pcx; lastPCZ = pcz;
+  genQueue.length = 0;
+  const want = [];
+  for (let dx = -RENDER_R; dx <= RENDER_R; dx++)
+    for (let dz = -RENDER_R; dz <= RENDER_R; dz++)
+      want.push([pcx + dx, pcz + dz, dx * dx + dz * dz]);
+  want.sort((a, b) => a[2] - b[2]);
+  for (const [cx, cz] of want){
+    const k = key(cx, cz);
+    const c = chunks.get(k);
+    if (!c) genQueue.push([cx, cz]);
+    else if (!c.mesh && !c.waterMesh) dirty.add(k);
+  }
+  for (const [k, c] of chunks){
+    const [cx, cz] = k.split(',').map(Number);
+    if (Math.max(Math.abs(cx - pcx), Math.abs(cz - pcz)) > UNLOAD_R) disposeChunkMesh(c);
+  }
+}
+function addChunk(cx, cz){
+  chunks.set(key(cx, cz), { data: genChunk(cx, cz), mesh: null, waterMesh: null });
+  markDirty(cx, cz);
+  markDirty(cx - 1, cz); markDirty(cx + 1, cz);
+  markDirty(cx, cz - 1); markDirty(cx, cz + 1);
+}
+function processQueues(){
+  if (genQueue.length) { const [cx, cz] = genQueue.shift(); addChunk(cx, cz); }
+  let n = 0;
+  for (const k of dirty){
+    dirty.delete(k);
+    const [cx, cz] = k.split(',').map(Number);
+    buildChunkMesh(cx, cz);
+    if (++n >= 2) break;
+  }
+}
+
+/* ============================================================
+   プレイヤー（移動・衝突・水泳）
+============================================================ */
+const player = { x: 0, y: 60, z: 0, vx: 0, vy: 0, vz: 0, yaw: 0, pitch: 0, onGround: false };
+const HW = 0.3, PH = 1.8, EYE = 1.62;
+
+function boxCollides(px, py, pz){
+  const x0 = Math.floor(px - HW), x1 = Math.floor(px + HW);
+  const y0 = Math.floor(py),      y1 = Math.floor(py + PH - 0.001);
+  const z0 = Math.floor(pz - HW), z1 = Math.floor(pz + HW);
+  for (let x = x0; x <= x1; x++)
+    for (let y = y0; y <= y1; y++)
+      for (let z = z0; z <= z1; z++)
+        if (isSolid(getBlock(x, y, z))) return true;
+  return false;
+}
+
+const keys = {};
+addEventListener('keydown', e => {
+  keys[e.code] = true;
+  if (e.code === 'Space') e.preventDefault();
+  if (e.code.startsWith('Digit')){
+    const n = parseInt(e.code.slice(5));
+    if (n >= 1 && n <= HOTBAR.length){ selSlot = n - 1; updateHotbar(); }
+  }
+});
+addEventListener('keyup', e => { keys[e.code] = false; });
+
+function movePlayer(dt){
+  const inWaterFeet = getBlock(Math.floor(player.x), Math.floor(player.y + 0.2), Math.floor(player.z)) === B.WATER;
+  const inWaterEye  = getBlock(Math.floor(player.x), Math.floor(player.y + EYE), Math.floor(player.z)) === B.WATER;
+  const swim = inWaterFeet || inWaterEye;
+
+  const speed = swim ? 3.5 : (keys.ControlLeft || keys.ControlRight) ? 8.0 : 5.0;
+  let mx = 0, mz = 0;
+  if (keys.KeyW){ mx += -Math.sin(player.yaw); mz += -Math.cos(player.yaw); }
+  if (keys.KeyS){ mx +=  Math.sin(player.yaw); mz +=  Math.cos(player.yaw); }
+  if (keys.KeyA){ mx += -Math.cos(player.yaw); mz +=  Math.sin(player.yaw); }
+  if (keys.KeyD){ mx +=  Math.cos(player.yaw); mz += -Math.sin(player.yaw); }
+  const len = Math.hypot(mx, mz);
+  if (len > 0){ mx = mx / len * speed; mz = mz / len * speed; }
+  player.vx = mx; player.vz = mz;
+
+  if (swim){
+    player.vy -= 6 * dt;
+    player.vy *= 0.92;
+    if (keys.Space) player.vy = 3.2;
+  } else {
+    player.vy -= 26 * dt;
+    if (player.vy < -24) player.vy = -24;
+    if (keys.Space && player.onGround) player.vy = 8.6;
+  }
+  player.onGround = false;
+
+  // Y → X → Z の順に軸別移動＆衝突解決
+  let ny = player.y + player.vy * dt;
+  if (boxCollides(player.x, ny, player.z)){
+    if (player.vy < 0){ ny = Math.floor(ny) + 1.0001; player.onGround = true; }
+    else { ny = Math.floor(ny + PH) - PH - 0.0001; }
+    player.vy = 0;
+  }
+  player.y = ny;
+
+  let nx = player.x + player.vx * dt;
+  if (boxCollides(nx, player.y, player.z)){
+    if (player.vx > 0) nx = Math.floor(nx + HW) - HW - 0.0001;
+    else nx = Math.floor(nx - HW) + 1 + HW + 0.0001;
+    player.vx = 0;
+  }
+  player.x = nx;
+
+  let nz = player.z + player.vz * dt;
+  if (boxCollides(player.x, player.y, nz)){
+    if (player.vz > 0) nz = Math.floor(nz + HW) - HW - 0.0001;
+    else nz = Math.floor(nz - HW) + 1 + HW + 0.0001;
+    player.vz = 0;
+  }
+  player.z = nz;
+
+  // 奈落に落ちたら地上へ戻す
+  if (player.y < -10){ spawnPlayer(); }
+
+  camera.position.set(player.x, player.y + EYE, player.z);
+  camera.rotation.set(player.pitch, player.yaw, 0);
+}
+
+function surfaceY(x, z){
+  for (let y = H - 1; y > 0; y--)
+    if (isSolid(getBlock(Math.floor(x), y, Math.floor(z)))) return y + 1;
+  return SEA + 1;
+}
+let spawnX = 8.5, spawnZ = 8.5;
+function spawnPlayer(){
+  player.x = spawnX; player.z = spawnZ;
+  player.y = surfaceY(spawnX, spawnZ) + 0.2;
+  player.vx = player.vy = player.vz = 0;
+}
+
+/* ============================================================
+   レイキャスト（ブロックの狙い先）
+============================================================ */
+function raycast(maxDist){
+  const dir = new THREE.Vector3();
+  camera.getWorldDirection(dir);
+  const ox = camera.position.x, oy = camera.position.y, oz = camera.position.z;
+  let x = Math.floor(ox), y = Math.floor(oy), z = Math.floor(oz);
+  const stepX = dir.x > 0 ? 1 : -1, stepY = dir.y > 0 ? 1 : -1, stepZ = dir.z > 0 ? 1 : -1;
+  const tdx = Math.abs(1 / dir.x), tdy = Math.abs(1 / dir.y), tdz = Math.abs(1 / dir.z);
+  let tmx = dir.x !== 0 ? (stepX > 0 ? (x + 1 - ox) : (ox - x)) * tdx : Infinity;
+  let tmy = dir.y !== 0 ? (stepY > 0 ? (y + 1 - oy) : (oy - y)) * tdy : Infinity;
+  let tmz = dir.z !== 0 ? (stepZ > 0 ? (z + 1 - oz) : (oz - z)) * tdz : Infinity;
+  let t = 0, nx = 0, nyn = 0, nz = 0;
+  while (t <= maxDist){
+    const b = getBlock(x, y, z);
+    if (b !== B.AIR && b !== B.WATER) return { x, y, z, nx, ny: nyn, nz, block: b, hasNormal: t > 0 };
+    if (tmx < tmy && tmx < tmz){ x += stepX; t = tmx; tmx += tdx; nx = -stepX; nyn = 0; nz = 0; }
+    else if (tmy < tmz)        { y += stepY; t = tmy; tmy += tdy; nx = 0; nyn = -stepY; nz = 0; }
+    else                       { z += stepZ; t = tmz; tmz += tdz; nx = 0; nyn = 0; nz = -stepZ; }
+  }
+  return null;
+}
+
+/* ============================================================
+   効果音（WebAudio）
+============================================================ */
+let audioCtx = null;
+function blip(freq, dur, vol = 0.15){
+  try {
+    if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+    o.type = 'square'; o.frequency.value = freq;
+    g.gain.setValueAtTime(vol, audioCtx.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + dur);
+    o.connect(g); g.connect(audioCtx.destination);
+    o.start(); o.stop(audioCtx.currentTime + dur);
+  } catch (e) { /* 音は必須ではない */ }
+}
+
+/* ============================================================
+   ホットバー UI
+============================================================ */
+const HOTBAR = [
+  { b: B.DIRT,   tile: 2,  name: '土' },
+  { b: B.GRASS,  tile: 1,  name: '草' },
+  { b: B.STONE,  tile: 3,  name: '石' },
+  { b: B.SAND,   tile: 4,  name: '砂' },
+  { b: B.LOG,    tile: 6,  name: '原木' },
+  { b: B.PLANKS, tile: 18, name: '板材' },
+  { b: B.LEAVES, tile: 8,  name: '葉' },
+  { b: B.SNOW,   tile: 9,  name: '雪' },
+];
+let selSlot = 0;
+const hotbarEl = document.getElementById('hotbar');
+HOTBAR.forEach((item, i) => {
+  const div = document.createElement('div');
+  div.className = 'slot';
+  const cv = document.createElement('canvas');
+  cv.width = 64; cv.height = 64;
+  cv.getContext('2d').drawImage(atlas, (item.tile % 8) * 64, Math.floor(item.tile / 8) * 64, 64, 64, 0, 0, 64, 64);
+  const k = document.createElement('span'); k.className = 'key'; k.textContent = i + 1;
+  const nm = document.createElement('span'); nm.className = 'name'; nm.textContent = item.name;
+  div.append(cv, k, nm);
+  hotbarEl.appendChild(div);
+});
+function updateHotbar(){
+  [...hotbarEl.children].forEach((el, i) => el.classList.toggle('sel', i === selSlot));
+}
+updateHotbar();
+addEventListener('wheel', e => {
+  if (!locked) return;
+  selSlot = (selSlot + (e.deltaY > 0 ? 1 : -1) + HOTBAR.length) % HOTBAR.length;
+  updateHotbar();
+});
+
+/* ============================================================
+   入力（ポインタロック・クリック）
+============================================================ */
+let locked = false;
+const overlay = document.getElementById('overlay');
+const hud = document.getElementById('hud');
+const startMsg = document.getElementById('startMsg');
+let worldReady = false;
+
+overlay.addEventListener('click', () => {
+  if (!worldReady) return;
+  document.body.requestPointerLock();
+});
+document.addEventListener('pointerlockchange', () => {
+  locked = document.pointerLockElement === document.body;
+  overlay.style.display = locked ? 'none' : 'flex';
+  hud.style.display = locked ? 'block' : 'none';
+  if (!locked && worldReady) startMsg.textContent = 'クリックで再開';
+});
+document.addEventListener('mousemove', e => {
+  if (!locked) return;
+  player.yaw -= e.movementX * 0.0022;
+  player.pitch -= e.movementY * 0.0022;
+  player.pitch = Math.max(-1.55, Math.min(1.55, player.pitch));
+});
+document.addEventListener('contextmenu', e => e.preventDefault());
+document.addEventListener('mousedown', e => {
+  if (!locked) return;
+  const hit = raycast(6);
+  if (!hit) return;
+  if (e.button === 0){ // 壊す
+    if (hit.block === B.BEDROCK) { blip(60, 0.08, 0.08); return; }
+    setBlock(hit.x, hit.y, hit.z, B.AIR);
+    blip(95, 0.09);
+  } else if (e.button === 2){ // 置く
+    if (!hit.hasNormal) return;
+    const px2 = hit.x + hit.nx, py2 = hit.y + hit.ny, pz2 = hit.z + hit.nz;
+    // プレイヤー自身と重なる場所には置けない
+    if (px2 < player.x + HW && px2 + 1 > player.x - HW &&
+        py2 < player.y + PH && py2 + 1 > player.y &&
+        pz2 < player.z + HW && pz2 + 1 > player.z - HW) return;
+    const cur = getBlock(px2, py2, pz2);
+    if (cur !== B.AIR && cur !== B.WATER) return;
+    setBlock(px2, py2, pz2, HOTBAR[selSlot].b);
+    blip(190, 0.07);
+  }
+});
+
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+
+/* ============================================================
+   昼夜サイクル
+============================================================ */
+let gameTime = DAY_LEN * 0.25; // 昼からスタート
+const DAY_SKY = new THREE.Color(0x87ceeb);
+const NIGHT_SKY = new THREE.Color(0x070b20);
+const SUNSET = new THREE.Color(0xff9550);
+const skyColor = new THREE.Color();
+const smoothstep = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+
+function updateDayNight(dt){
+  gameTime += dt;
+  const t = (gameTime / DAY_LEN) % 1;
+  const ang = t * Math.PI * 2;
+  const elev = Math.sin(ang);
+  const sx = Math.cos(ang), sy = elev, sz = 0.35;
+
+  const k = smoothstep(-0.16, 0.22, elev);
+  skyColor.copy(NIGHT_SKY).lerp(DAY_SKY, k);
+  const sunsetAmt = Math.max(0, 1 - Math.abs(elev) / 0.22) * 0.55;
+  skyColor.lerp(SUNSET, sunsetAmt);
+  scene.background = skyColor;
+  scene.fog.color.copy(skyColor);
+
+  const dayLight = Math.max(0, elev);
+  sunLight.intensity = Math.max(0.1, dayLight * 1.15);
+  sunLight.color.setHSL(0.12, 0.55, 0.5 + dayLight * 0.4);
+  hemi.intensity = 0.22 + dayLight * 0.65;
+
+  const p = camera.position;
+  if (elev >= -0.1){
+    sunLight.position.set(p.x + sx * 100, p.y + Math.max(sy, 0.05) * 100, p.z + sz * 100);
+  } else {
+    sunLight.position.set(p.x - sx * 100, p.y + Math.max(-sy, 0.05) * 100, p.z + sz * 100);
+  }
+  sunLight.target.position.set(p.x, p.y, p.z);
+
+  sunMesh.position.set(p.x + sx * 420, p.y + sy * 420, p.z + sz * 140);
+  sunMesh.lookAt(p);
+  moonMesh.position.set(p.x - sx * 420, p.y - sy * 420, p.z - sz * 140);
+  moonMesh.lookAt(p);
+  sunMesh.visible = sy > -0.15;
+  moonMesh.visible = -sy > -0.15;
+
+  starMat.opacity = Math.max(0, Math.min(1, -elev * 3)) * 0.9;
+  stars.position.set(p.x, 0, p.z);
+  return t;
+}
+function timeLabel(t){
+  if (t < 0.08) return '🌅 朝';
+  if (t < 0.42) return '☀ 昼';
+  if (t < 0.52) return '🌇 夕方';
+  return '🌙 夜';
+}
+
+/* ============================================================
+   HUD 更新
+============================================================ */
+const infoEl = document.getElementById('info');
+let hudTimer = 0;
+function updateHUD(dt, t){
+  hudTimer -= dt;
+  if (hudTimer > 0) return;
+  hudTimer = 0.25;
+  const wx = Math.floor(player.x), wz = Math.floor(player.z);
+  const h = heightAt(wx, wz);
+  const bio = BIOME_NAME[biomeAt(wx, wz, h)];
+  const day = Math.floor(gameTime / DAY_LEN) + 1;
+  infoEl.innerHTML =
+    `${timeLabel(t)}　${day}日目<br>` +
+    `バイオーム: ${bio}<br>` +
+    `座標: X ${wx} / Y ${Math.floor(player.y)} / Z ${wz}`;
+}
+
+/* ============================================================
+   メインループ
+============================================================ */
+const clock = new THREE.Clock();
+function loop(){
+  requestAnimationFrame(loop);
+  const dt = Math.min(clock.getDelta(), 0.05);
+  if (locked) movePlayer(dt);
+  else camera.position.set(player.x, player.y + EYE, player.z);
+  ensureChunks();
+  processQueues();
+  const t = updateDayNight(dt);
+  updateHUD(dt, t);
+
+  if (locked){
+    const hit = raycast(6);
+    if (hit){
+      hlBox.position.set(hit.x + 0.5, hit.y + 0.5, hit.z + 0.5);
+      hlBox.visible = true;
+    } else hlBox.visible = false;
+  } else hlBox.visible = false;
+
+  renderer.render(scene, camera);
+}
+
+/* ============================================================
+   起動：スポーン地点探索 → 初期チャンク生成
+============================================================ */
+function findSpawn(){
+  for (let r = 0; r < 40; r++){
+    for (let i = 0; i < 12; i++){
+      const x = Math.floor((hash2(r, i, 1717) - 0.5) * 2 * (r * 12 + 8));
+      const z = Math.floor((hash2(r, i, 2929) - 0.5) * 2 * (r * 12 + 8));
+      const h = heightAt(x, z);
+      if (h > SEA + 2 && h < 55) return [x + 0.5, z + 0.5];
+    }
+  }
+  return [8.5, 8.5];
+}
+
+async function init(){
+  [spawnX, spawnZ] = findSpawn();
+  const scx = Math.floor(spawnX / CS), scz = Math.floor(spawnZ / CS);
+  const list = [];
+  for (let dx = -RENDER_R; dx <= RENDER_R; dx++)
+    for (let dz = -RENDER_R; dz <= RENDER_R; dz++)
+      list.push([scx + dx, scz + dz, dx * dx + dz * dz]);
+  list.sort((a, b) => a[2] - b[2]);
+
+  let done = 0;
+  for (const [cx, cz] of list){
+    chunks.set(key(cx, cz), { data: genChunk(cx, cz), mesh: null, waterMesh: null });
+    done++;
+    if (done % 6 === 0){
+      startMsg.textContent = `ワールド生成中... ${Math.floor(done / list.length * 50)}%`;
+      await new Promise(r => setTimeout(r));
+    }
+  }
+  done = 0;
+  for (const [cx, cz] of list){
+    buildChunkMesh(cx, cz);
+    done++;
+    if (done % 4 === 0){
+      startMsg.textContent = `ワールド生成中... ${50 + Math.floor(done / list.length * 50)}%`;
+      await new Promise(r => setTimeout(r));
+    }
+  }
+  spawnPlayer();
+  player.yaw = Math.PI * 0.25;
+  worldReady = true;
+  startMsg.textContent = 'クリックしてスタート！';
+  loop();
+}
+init();
+
+// 動作確認用（コンソールから状態を参照できるようにする）
+window.__dbg = { renderer, scene, camera, player, movePlayer, updateDayNight, raycast, getBlock, setBlock, spawnPlayer, keys, B,
+  heightAt, biomeAt, ready: () => worldReady };
+</script>
+</body>
+</html>
