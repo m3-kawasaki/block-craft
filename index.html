@@ -25,6 +25,43 @@
   @keyframes blink { 50% { opacity: 0.35; } }
   #overlay .note { margin-top: 16px; font-size: 12px; color: #aab; }
 
+  #helpBtn {
+    margin-top: 20px; padding: 10px 26px; font-size: 15px; font-weight: bold;
+    color: #fff; background: #2a6db0; border: 2px solid #7db4e8; border-radius: 8px;
+    cursor: pointer; font-family: inherit;
+  }
+  #helpBtn:hover { background: #3580c9; }
+
+  #helpModal {
+    position: fixed; inset: 0; z-index: 30; display: none;
+    align-items: center; justify-content: center; background: rgba(0,0,0,0.6);
+  }
+  #helpModal.open { display: flex; }
+  .help-panel {
+    width: min(680px, 92vw); max-height: 86vh; overflow-y: auto;
+    background: #16213e; color: #eef; border: 2px solid #5a7ab0; border-radius: 12px;
+    padding: 26px 30px; text-align: left; line-height: 1.8; font-size: 15px;
+  }
+  .help-panel h2 { font-size: 22px; text-align: center; margin-bottom: 4px; color: #ffd76e; }
+  .help-panel .help-sub { text-align: center; font-size: 13px; color: #aac; margin-bottom: 14px; }
+  .help-panel h3 {
+    font-size: 17px; margin: 18px 0 6px; padding: 4px 12px; color: #fff;
+    background: #24406e; border-left: 5px solid #ffd76e; border-radius: 4px;
+  }
+  .help-panel p { margin: 6px 2px; }
+  .help-panel ul { margin: 4px 0 6px 24px; }
+  .help-panel li { margin: 3px 0; }
+  .help-panel b { color: #ffd76e; }
+  .help-panel .ore-table { width: 100%; border-collapse: collapse; margin: 8px 0; font-size: 14px; }
+  .help-panel .ore-table th, .help-panel .ore-table td { border: 1px solid #4a6390; padding: 6px 10px; text-align: left; }
+  .help-panel .ore-table th { background: #24406e; }
+  #helpClose {
+    display: block; margin: 22px auto 4px; padding: 10px 40px; font-size: 16px; font-weight: bold;
+    color: #fff; background: #2a6db0; border: 2px solid #7db4e8; border-radius: 8px;
+    cursor: pointer; font-family: inherit;
+  }
+  #helpClose:hover { background: #3580c9; }
+
   #hud { position: fixed; inset: 0; z-index: 10; pointer-events: none; display: none; }
 
   #crosshair {
@@ -83,7 +120,63 @@
     <div><b>ポーズ（マウス解放）</b> Esc キー</div>
   </div>
   <div id="startMsg">ワールド生成中...</div>
+  <button id="helpBtn" type="button">📖 くわしい遊び方を見る</button>
   <div class="note">草原・森林・砂漠・雪原・山岳のバイオーム / 洞窟と鉱石 / 昼夜サイクル搭載<br>※パソコンでの操作（マウス＋キーボード）を推奨します</div>
+</div>
+
+<div id="helpModal">
+  <div class="help-panel">
+    <h2>📖 ブロッククラフトの遊び方</h2>
+    <div class="help-sub">ブロックでできた世界を自由に探検して、壊して、建てるゲームです。<br>敵は出てきませんので、のんびり安心して遊べます。</div>
+
+    <h3>1. まずは歩いてみましょう</h3>
+    <p>スタートすると、ブロックの世界に立っています。<b>マウスを動かす</b>と見る方向が変わり、<b>W キー</b>で前に進みます（A で左、D で右、S で後ろ）。<b>スペースキー</b>でジャンプ、<b>Ctrl キーを押しながら</b>だと速く走れます。</p>
+    <p>水に入っても大丈夫。<b>スペースキーを押し続ける</b>と浮かび上がって泳げます。</p>
+
+    <h3>2. ブロックを壊す・置く</h3>
+    <p>画面の真ん中の十字（照準）をブロックに向けると、<b>黒い枠</b>が表示されます。その状態で――</p>
+    <ul>
+      <li><b>左クリック</b> … ブロックを壊す</li>
+      <li><b>右クリック</b> … 選んでいるブロックを置く</li>
+    </ul>
+    <p>置くブロックは画面下の<b>持ち物欄</b>から選びます。<b>数字キーの 1～8</b> か<b>マウスのホイール</b>で切り替えられます。土・草・石・砂・原木・板材・葉・雪の8種類。組み合わせて、家でもお城でも自由に建てられます。</p>
+
+    <h3>3. 地下を掘って宝さがし</h3>
+    <p>足元を掘って深く進むと、地下には<b>洞窟</b>が広がっていて、石の中に<b>鉱石</b>が埋まっています。深いところほど貴重な鉱石が見つかります。</p>
+    <table class="ore-table">
+      <tr><th>鉱石</th><th>見た目</th><th>見つかる深さ</th></tr>
+      <tr><td>石炭</td><td>黒いつぶつぶ</td><td>浅いところから</td></tr>
+      <tr><td>鉄</td><td>茶色のつぶつぶ</td><td>やや深く（高さ46より下）</td></tr>
+      <tr><td>金</td><td>金色のつぶつぶ</td><td>深く（高さ26より下）</td></tr>
+      <tr><td>ダイヤモンド</td><td>水色のつぶつぶ</td><td>最深部（高さ14より下）</td></tr>
+    </table>
+    <p>自分のいる高さは、画面左上の「<b>座標 Y</b>」の数字でわかります。いちばん底にある真っ黒な<b>岩盤</b>は壊せません。</p>
+    <p>💡 <b>掘るときのコツ</b>：真下に掘り進むより、階段のように斜めに掘ると、帰り道も楽になります。</p>
+
+    <h3>4. 世界を旅してみましょう</h3>
+    <p>歩いた先には、景色のちがう土地（バイオーム）が広がっています。</p>
+    <ul>
+      <li><b>草原</b> … 広々とした緑の平地。建築にぴったり</li>
+      <li><b>森林</b> … 木がたくさん。原木の集めどころ</li>
+      <li><b>砂漠</b> … 砂とサボテンの世界</li>
+      <li><b>雪原</b> … 一面の銀世界</li>
+      <li><b>山岳</b> … 雪をかぶった高い山。登れば絶景</li>
+      <li><b>海</b> … 泳いで渡るか、橋をかけるか</li>
+    </ul>
+    <p>いまいる場所は画面左上に表示されます。世界は歩くほど自動で広がっていくので、どこまでも旅ができます。</p>
+
+    <h3>5. 昼と夜</h3>
+    <p>この世界では<b>約4分で1日</b>が過ぎます。太陽が沈むと夕焼けに染まり、夜には星空と月が現れます。夜も危険はありませんので、星空の下の散歩もおすすめです。朝になればまた太陽が昇ります。</p>
+
+    <h3>こまったときは</h3>
+    <ul>
+      <li><b>マウスを外したい・ひと休みしたい</b> … Esc キーでポーズ。画面をクリックすれば再開できます</li>
+      <li><b>穴に落ちて出られない</b> … 壁に向かってジャンプしながらブロックを足元に積むと登れます</li>
+      <li><b>ページを再読み込みすると</b> … 世界は最初の状態に戻ります（建てたものは消えるのでご注意を）</li>
+    </ul>
+
+    <button id="helpClose" type="button">とじる</button>
+  </div>
 </div>
 
 <div id="hud">
@@ -755,6 +848,24 @@ let worldReady = false;
 overlay.addEventListener('click', () => {
   if (!worldReady) return;
   document.body.requestPointerLock();
+});
+
+// 遊び方パネルの開閉（クリックがゲーム開始に伝わらないようにする）
+const helpModal = document.getElementById('helpModal');
+document.getElementById('helpBtn').addEventListener('click', e => {
+  e.stopPropagation();
+  helpModal.classList.add('open');
+});
+document.getElementById('helpClose').addEventListener('click', e => {
+  e.stopPropagation();
+  helpModal.classList.remove('open');
+});
+helpModal.addEventListener('click', e => {
+  e.stopPropagation();
+  if (e.target === helpModal) helpModal.classList.remove('open'); // 外側クリックで閉じる
+});
+addEventListener('keydown', e => {
+  if (e.code === 'Escape') helpModal.classList.remove('open');
 });
 document.addEventListener('pointerlockchange', () => {
   locked = document.pointerLockElement === document.body;
